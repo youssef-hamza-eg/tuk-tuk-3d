@@ -49,10 +49,69 @@ const atlas = lightAtlas();
 setGlowMap(atlas);
 const street = buildStreet(scene, atlas);
 
+/* ------------------------------------------------------------- save & tuning */
+const SAVE_KEY = 'tuktuk3d.save';
+const DIFFS = {
+  easy:   { name: 'سهل',  base: 12, rampDist: 2200, rampAdd: 12, two: 0.10, twoRamp: 0.22, rel: [4, 8],  gap: [22, 8], note: [30, 20] },
+  normal: { name: 'عادي', base: 15, rampDist: 1400, rampAdd: 20, two: 0.18, twoRamp: 0.50, rel: [6, 13], gap: [17, 7], note: [34, 22] },
+  hard:   { name: 'صعب',  base: 19, rampDist: 900,  rampAdd: 26, two: 0.30, twoRamp: 0.55, rel: [8, 16], gap: [13, 6], note: [38, 24] },
+};
+const LOOKS = [
+  { name: 'أحمر',   body: '#cf3b2c', body2: '#e04b30', canopy: '#8f2a1f', trim: '#f2c14e', price: 0 },
+  { name: 'أزرق',   body: '#2f6fbf', body2: '#3a82d8', canopy: '#1c4a86', trim: '#e8e3d0', price: 120 },
+  { name: 'أخضر',   body: '#2f8f5b', body2: '#39a86a', canopy: '#1f6340', trim: '#f2c14e', price: 150 },
+  { name: 'بنفسجي', body: '#7a4bb5', body2: '#8f5cd0', canopy: '#54308a', trim: '#f0d9a0', price: 200 },
+  { name: 'تاكسي',  body: '#e8a11c', body2: '#f4b32e', canopy: '#c07f10', trim: '#20222a', price: 260 },
+  { name: 'فضي',    body: '#c9d2e0', body2: '#dde5f0', canopy: '#8e99ab', trim: '#2f6fbf', price: 340 },
+];
+const UPGRADES = {
+  heart:    { name: 'قلب زيادة', desc: 'تبدأ المشوار بقلب إضافي', max: 2, costs: [150, 400] },
+  handling: { name: 'تحكم أسرع', desc: 'نقل أسرع بين الحارات', max: 3, costs: [80, 220, 480] },
+  magnet:   { name: 'مغناطيس',  desc: 'يلمّ الجنيهات من بعيد', max: 3, costs: [120, 320, 700] },
+};
+
+function loadSave() {
+  const base = { v: 2, coins: 0, diff: 'normal', best: { easy: 0, normal: 0, hard: 0 },
+    upg: { heart: 0, handling: 0, magnet: 0 }, look: 0, ownedLooks: [0] };
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) {}
+  if (!raw || typeof raw !== 'object') {
+    const legacy = +(localStorage.getItem('tuktuk3d.best') || 0);
+    if (legacy > 0) base.best.normal = legacy;
+    return base;
+  }
+  const s = Object.assign(base, raw);
+  s.best = Object.assign({ easy: 0, normal: 0, hard: 0 }, raw.best || {});
+  s.upg = Object.assign({ heart: 0, handling: 0, magnet: 0 }, raw.upg || {});
+  if (!DIFFS[s.diff]) s.diff = 'normal';
+  s.ownedLooks = Array.isArray(raw.ownedLooks) && raw.ownedLooks.length ? raw.ownedLooks.slice() : [0];
+  if (!s.ownedLooks.includes(0)) s.ownedLooks.push(0);
+  if (!s.ownedLooks.includes(s.look)) s.look = 0;
+  s.coins = Math.max(0, Math.floor(+s.coins || 0));
+  for (const k of Object.keys(UPGRADES)) s.upg[k] = Math.max(0, Math.min(UPGRADES[k].max, Math.floor(+s.upg[k] || 0)));
+  return s;
+}
+const save = loadSave();
+function persist() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {}
+}
+
 /* ------------------------------------------------------------------- actors */
-const tuk = makeTukTuk();
+let tuk = makeTukTuk(LOOKS[save.look]);
 tuk.group.position.set(LANES[1], 0, 0);
 scene.add(tuk.group);
+
+function applyLook() {
+  const pos = tuk.group.position.clone();
+  const rot = tuk.group.rotation.clone();
+  const vis = tuk.group.visible;
+  scene.remove(tuk.group);
+  tuk = makeTukTuk(LOOKS[save.look]);
+  tuk.group.position.copy(pos);
+  tuk.group.rotation.copy(rot);
+  tuk.group.visible = vis;
+  scene.add(tuk.group);
+}
 
 const KINDS = ['taxi', 'sedan', 'microbus', 'truck'];
 const traffic = [];
@@ -205,16 +264,33 @@ const Sfx = {
   },
   jingle() { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.12, 0, i * 0.09)); },
   over() { [440, 349, 262, 196].forEach((f, i) => this.tone(f, 0.3, 'sawtooth', 0.09, 0, i * 0.12)); },
+  charge() {
+    this.tone(720 + Math.random() * 120, 0.06, 'triangle', 0.05);
+  },
+  ready() {
+    [660, 880, 1320].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.11, 0, i * 0.07));
+  },
+  flyStart() {
+    this.noise(0.5, 0.18, 2200, 0.7);
+    [392, 523, 659, 784].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.1, 0, i * 0.07));
+  },
+  land() {
+    this.noise(0.3, 0.3, 700, 0.9);
+    this.tone(120, 0.22, 'sine', 0.16, -40);
+  },
 };
 
 /* -------------------------------------------------------------------- state */
 const S = {
   mode: 'menu', distance: 0, tips: 0, lives: 3, speed: 15, time: 0,
   lane: 1, x: LANES[1], targetX: LANES[1], invuln: 0, slow: 1,
-  best: +(localStorage.getItem('tuktuk3d.best') || 0),
+  best: 0,
   hits: 0, shake: 0, spawnZ: -95, noteZ: -95, paused: false,
+  fly: 0, flyMeter: 0, alt: 0, _flying: false, nearMisses: 0,
   bannerT: 0, lastHorn: 0, spin: 0,
 };
+
+const FLY_TIME = 30; // seconds of flight per charge
 
 const el = (id) => document.getElementById(id);
 const toAr = (n) => String(Math.round(n)).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d]);
@@ -228,13 +304,23 @@ function resetWorld() {
   for (const n of notes) { n.active = false; n.mesh.visible = false; }
   for (let i = 0; i < PCOUNT; i++) { pPos[i * 3 + 1] = -999; pLife[i] = 0; }
   pGeo.attributes.position.needsUpdate = true;
-  S.distance = 0; S.tips = 0; S.lives = 3; S.speed = 15; S.time = 0; S.hits = 0;
+  S.distance = 0; S.tips = 0; S.time = 0; S.hits = 0;
+  S.lives = 3 + (save.upg.heart || 0);
+  S.speed = DIFFS[save.diff].base;
+  S.best = save.best[save.diff] || 0;
   S.lane = 1; S.x = LANES[1]; S.targetX = LANES[1]; S.invuln = 0; S.slow = 1;
   S.spawnZ = -70; S.noteZ = -90; S.shake = 0; S.spin = 0;
+  S.fly = 0; S.flyMeter = 0; S.alt = 0; S._flying = false; S.nearMisses = 0;
   tuk.group.rotation.set(0, 0, 0);
   tuk.group.position.set(S.x, 0, 0);
   tuk.group.visible = true;
-  el('lives').querySelectorAll('.life').forEach((l) => l.classList.remove('gone'));
+  if (tuk.group.userData.wings) tuk.group.userData.wings.visible = false;
+  el('fly').classList.remove('hidden', 'flying', 'gone', 'ready');
+  el('flyLbl').textContent = 'طيران';
+  el('fly').style.setProperty('--p', '0deg');
+  const livesEl = el('lives');
+  livesEl.innerHTML = '';
+  for (let i = 0; i < S.lives; i++) { const d = document.createElement('i'); d.className = 'life'; livesEl.appendChild(d); }
   el('score').querySelector('.val').textContent = '٠';
   el('tips').querySelector('.val').textContent = '٠';
   el('flash').style.opacity = 0;
@@ -267,24 +353,31 @@ function gameOver() {
   Sfx.stopEngine(); Sfx.over();
   const score = Math.floor(S.distance) + S.tips * 5;
   const rec = score > S.best;
-  if (rec) { S.best = score; localStorage.setItem('tuktuk3d.best', String(score)); }
+  if (rec) S.best = score;
+  save.best[save.diff] = Math.max(save.best[save.diff] || 0, S.best);
+  save.coins += S.tips;
+  persist();
   el('finalScore').textContent = fmt(score);
   el('finalBest').textContent = fmt(S.best);
   el('finalTips').textContent = fmt(S.tips);
   el('finalDist').textContent = fmt(Math.floor(S.distance)) + ' م';
   el('finalHits').textContent = toAr(S.hits);
   el('bestStart').textContent = fmt(S.best);
+  el('coinsStart').textContent = fmt(save.coins);
+  el('earn').innerHTML = '+' + fmt(S.tips) + ' جنيه في الخزنة · رصيدك <b>' + fmt(save.coins) + '</b>';
   el('record').classList.toggle('hidden', !rec);
   el('overTitle').textContent = rec ? 'شغل عالي!' : 'خبطة!';
   el('overWhy').textContent = rec ? 'رقم قياسي جديد، يا معلم' : 'التوك توك تعب… جرب تاني';
   el('hud').classList.remove('on');
+  el('fly').classList.add('hidden');
   show('over');
 }
 
 /* -------------------------------------------------------------- difficulty */
 function spawnRow() {
-  const hard = Math.min(1, S.time / 55);
-  const two = Math.random() < 0.18 + hard * 0.5;
+  const D = DIFFS[save.diff];
+  const hard = Math.min(1, S.distance / D.rampDist);
+  const two = Math.random() < D.two + hard * D.twoRamp;
   const free = Math.floor(Math.random() * 3);
   const lanes = [0, 1, 2].filter((l) => l !== free);
   const picks = two ? lanes : [lanes[Math.random() < 0.5 ? 0 : 1]];
@@ -295,7 +388,7 @@ function spawnRow() {
     c.lane = lane;
     c.x = LANES[lane] + (Math.random() - 0.5) * 0.25;
     c.z = -102 - Math.random() * 8;
-    c.rel = 6 + Math.random() * 7 + hard * 4;
+    c.rel = D.rel[0] + Math.random() * D.rel[1] + hard * 4;
     c.group.position.set(c.x, 0, c.z);
     c.group.rotation.y = 0;
     c.group.visible = true;
@@ -313,6 +406,21 @@ function spawnNote() {
   n.z = -100;
   n.mesh.position.set(n.x, 0.85, n.z);
   n.mesh.visible = true;
+}
+
+function addCharge(amount) {
+  if (S.fly > 0) return;
+  const was = S.flyMeter;
+  S.flyMeter = Math.min(1, S.flyMeter + amount);
+  el('fly').style.setProperty('--p', (S.flyMeter * 360).toFixed(1) + 'deg');
+  if (was < 1 && S.flyMeter >= 1) {
+    el('fly').classList.add('ready');
+    el('flyLbl').textContent = 'جاهز!';
+    Sfx.ready();
+    banner('الطيران جاهز!', 1500);
+  } else {
+    Sfx.charge();
+  }
 }
 
 function hitCar(c) {
@@ -441,12 +549,12 @@ function tick(now) {
   const sh = S.shake;
   camera.position.set(
     camPos.x + (Math.random() - 0.5) * sh * 0.5,
-    camPos.y + (Math.random() - 0.5) * sh * 0.5,
+    camPos.y + S.alt * 0.9 + (Math.random() - 0.5) * sh * 0.5,
     camPos.z + (Math.random() - 0.5) * sh * 0.3
   );
   if (S.spin > 0) camera.rotation.z = Math.sin(S.time * 8) * 0.05;
   else camera.rotation.z = 0;
-  camera.lookAt(0, 1.45, -4.2);
+  camera.lookAt(0, 1.45 + S.alt * 3.1, -4.2);
 
   renderer.render(scene, camera);
 }
@@ -497,8 +605,9 @@ function scrollWorld(d) {
 
 function update(dt) {
   S.time += dt;
-  const ramp = Math.min(1, S.distance / 1400);
-  S.speed = 15 + ramp * 20;
+  const D = DIFFS[save.diff];
+  const ramp = Math.min(1, S.distance / D.rampDist);
+  S.speed = D.base + ramp * D.rampAdd;
   S.slow += (1 - S.slow) * Math.min(1, dt * 2.2);
   const v = S.speed * S.slow;
   S.distance += v * dt;
@@ -507,10 +616,34 @@ function update(dt) {
 
   scrollWorld(v * dt);
 
+  // flight power-up
+  if (S.fly > 0) {
+    S.fly = Math.max(0, S.fly - dt);
+    if (S.fly === 0) {
+      S._flying = false;
+      Sfx.land();
+      banner('هبوط!', 1100);
+      el('fly').classList.remove('flying');
+      el('flyLbl').textContent = 'طيران';
+      el('fly').style.setProperty('--p', '0deg');
+    } else {
+      const secs = Math.ceil(S.fly);
+      if (secs !== S._flySec) { S._flySec = secs; el('flyLbl').textContent = toAr(secs); }
+      el('fly').style.setProperty('--p', (S.fly / FLY_TIME * 360).toFixed(1) + 'deg');
+    }
+  }
+  const altTarget = S.fly > 0 ? 1 : 0;
+  S.alt += (altTarget - S.alt) * Math.min(1, dt * (altTarget ? 2.4 : 1.7));
+  if (S.alt < 0.003) S.alt = 0;
+  const wings = tuk.group.userData.wings;
+  if (wings) { wings.visible = S.alt > 0.04; wings.rotation.z = Math.sin(S.time * 11) * 0.09 * S.alt; }
+
   // lateral move
   const dx = S.targetX - S.x;
-  S.x += dx * Math.min(1, dt * 12);
+  S.x += dx * Math.min(1, dt * (12 + (save.upg.handling || 0) * 4));
   tuk.group.position.x = S.x;
+  tuk.group.position.y = S.alt * 4.2 + Math.sin(S.time * 5) * 0.07 * S.alt;
+  tuk.group.rotation.x = -0.1 * S.alt;
   tuk.group.rotation.z = -dx * 0.13;
   tuk.group.rotation.y = dx * 0.05;
 
@@ -526,12 +659,22 @@ function update(dt) {
   // traffic
   for (const c of traffic) {
     if (!c.active) continue;
+    const zPrev = c.z;
     c.z += (v + c.rel) * dt;
     c.group.position.z = c.z;
     c.group.position.x = c.x;
     if (c.z > 16) { c.active = false; c.group.visible = false; continue; }
-    if (S.invuln <= 0 && Math.abs(c.z) < c.l / 2 + 1.15 && Math.abs(c.x - S.x) < c.w / 2 + 0.62) {
-      crash(); hitCar(c);
+    if (S.invuln <= 0 && S.alt < 0.3 && Math.abs(c.z) < c.l / 2 + 1.15 && Math.abs(c.x - S.x) < c.w / 2 + 0.62) {
+      crash(); hitCar(c); continue;
+    }
+    // close pass: squeeze past a car and the flight meter charges
+    if (zPrev < 0 && c.z >= 0 && S.alt < 0.3 && S.invuln <= 0) {
+      const gap = Math.abs(c.x - S.x) - (c.w / 2 + 0.62);
+      if (gap > 0 && gap < 1.25) {
+        addCharge(0.16 + (1.25 - gap) * 0.3);
+        burst(c.x, 0.8, c.z, 4, '#ffd76a', 1.1, 1.3);
+        S.nearMisses++;
+      }
     }
   }
 
@@ -540,10 +683,14 @@ function update(dt) {
     if (!n.active) continue;
     n.z += (v + 2) * dt;
     n.spin += dt * 3;
-    n.mesh.position.set(n.x, 0.85 + Math.sin(S.time * 3 + n.spin) * 0.12, n.z);
+    const mag = save.upg.magnet || 0;
+    if (mag > 0 && n.z > -16 && n.z < 12 && Math.abs(n.x - S.x) < 2.8) {
+      n.x += (S.x - n.x) * Math.min(1, dt * 1.5 * mag);
+    }
+    n.mesh.position.set(n.x, 0.85 + S.alt * 4.2 + Math.sin(S.time * 3 + n.spin) * 0.12, n.z);
     n.mesh.rotation.y = n.spin;
     if (n.z > 14) { n.active = false; n.mesh.visible = false; continue; }
-    if (Math.abs(n.z) < 1.5 && Math.abs(n.x - S.x) < 1.05) {
+    if (Math.abs(n.z) < 1.5 && Math.abs(n.x - S.x) < 1.05 + mag * 0.4) {
       n.active = false; n.mesh.visible = false;
       S.tips += n.val;
       Sfx.pickup(n.val);
@@ -553,8 +700,8 @@ function update(dt) {
   }
 
   // spawning by distance travelled
-  if (S.distance > Math.abs(S.spawnZ)) { spawnRow(); S.spawnZ -= 17 + Math.random() * 7 - ramp * 4; }
-  if (S.distance > Math.abs(S.noteZ)) { spawnNote(); S.noteZ -= 34 + Math.random() * 22; }
+  if (S.distance > Math.abs(S.spawnZ)) { spawnRow(); S.spawnZ -= D.gap[0] + Math.random() * D.gap[1] - ramp * 4; }
+  if (S.distance > Math.abs(S.noteZ)) { spawnNote(); S.noteZ -= D.note[0] + Math.random() * D.note[1]; }
 
   // score + banner
   el('score').querySelector('.val').textContent = fmt(Math.floor(S.distance) + S.tips * 5);
@@ -581,16 +728,108 @@ function update(dt) {
 }
 
 /* ---------------------------------------------------------------------- UI */
+function refreshStart() {
+  el('bestStart').textContent = fmt(save.best[save.diff] || 0);
+  el('coinsStart').textContent = fmt(save.coins);
+  el('diff').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === save.diff));
+}
+
+function renderGarage() {
+  el('gcoins').textContent = fmt(save.coins);
+  const up = el('upgrades');
+  up.innerHTML = '';
+  for (const key of Object.keys(UPGRADES)) {
+    const u = UPGRADES[key], lvl = save.upg[key] || 0, maxed = lvl >= u.max;
+    const cost = maxed ? 0 : u.costs[lvl];
+    const card = document.createElement('div');
+    card.className = 'upg';
+    card.innerHTML =
+      '<div class="uinfo"><div class="uname">' + u.name + '</div>' +
+      '<div class="udesc">' + u.desc + '</div>' +
+      '<div class="dots">' + Array.from({ length: u.max }, (_, i) => '<i class="' + (i < lvl ? 'on' : '') + '"></i>').join('') + '</div></div>' +
+      '<button class="ubuy ' + (maxed ? 'done' : save.coins >= cost ? '' : 'poor') + '">' +
+      (maxed ? 'خلص' : fmt(cost)) + '</button>';
+    card.querySelector('button').addEventListener('click', () => {
+      Sfx.init();
+      if (maxed) return;
+      if (save.coins < cost) { Sfx.tone(170, 0.12, 'square', 0.07, -50); return; }
+      save.coins -= cost; save.upg[key] = lvl + 1; persist();
+      Sfx.jingle(); renderGarage(); refreshStart();
+    });
+    up.appendChild(card);
+  }
+  const looks = el('looks');
+  looks.innerHTML = '';
+  LOOKS.forEach((l, i) => {
+    const owned = save.ownedLooks.includes(i), sel = save.look === i;
+    const b = document.createElement('button');
+    b.className = 'look' + (sel ? ' sel' : '') + (owned ? '' : ' locked');
+    b.innerHTML = '<span class="sw" style="background:' + l.body + '"><i style="background:' + l.canopy + '"></i></span>' +
+      '<span class="lname">' + l.name + '</span>' +
+      '<span class="lstate">' + (sel ? 'مختار' : owned ? 'متاح' : fmt(l.price)) + '</span>';
+    b.addEventListener('click', () => {
+      Sfx.init();
+      if (owned) {
+        save.look = i; persist(); applyLook(); Sfx.tone(540, 0.08, 'triangle', 0.09); renderGarage();
+        return;
+      }
+      if (save.coins < l.price) { Sfx.tone(170, 0.12, 'square', 0.07, -50); return; }
+      save.coins -= l.price; save.ownedLooks.push(i); save.look = i; persist();
+      applyLook(); Sfx.jingle(); renderGarage(); refreshStart();
+    });
+    looks.appendChild(b);
+  });
+}
+
+function openGarage() {
+  Sfx.init();
+  hide('start'); hide('over');
+  S.mode = 'garage';
+  renderGarage();
+  show('garage');
+}
+
+function closeGarage() {
+  hide('garage');
+  show('start');
+  S.mode = 'menu';
+  refreshStart();
+}
+
+el('diff').querySelectorAll('button').forEach((b) => {
+  b.addEventListener('click', () => {
+    save.diff = b.dataset.k; persist();
+    Sfx.init(); Sfx.tone(420, 0.07, 'triangle', 0.07);
+    refreshStart();
+  });
+});
 el('go').addEventListener('click', () => startGame());
+el('fly').addEventListener('click', () => {
+  if (S.mode !== 'play' || S.fly > 0 || S.flyMeter < 1) return;
+  Sfx.init();
+  S.fly = FLY_TIME;
+  S._flying = true;
+  S._flySec = FLY_TIME;
+  S.flyMeter = 0;
+  el('fly').classList.remove('ready');
+  el('fly').classList.add('flying');
+  el('flyLbl').textContent = toAr(FLY_TIME);
+  el('fly').style.setProperty('--p', '360deg');
+  Sfx.flyStart();
+  banner('طيران!', 1300);
+});
+el('garageBtn').addEventListener('click', () => openGarage());
+el('gclose').addEventListener('click', () => closeGarage());
+el('gplay').addEventListener('click', () => { hide('garage'); startGame(); });
 el('again').addEventListener('click', () => startGame());
-el('home').addEventListener('click', () => { hide('over'); show('start'); S.mode = 'menu'; });
+el('home').addEventListener('click', () => { hide('over'); show('start'); S.mode = 'menu'; refreshStart(); });
 el('mute').addEventListener('click', () => {
   Sfx.init();
   const m = !Sfx.muted;
   Sfx.setMuted(m);
   el('mute').classList.toggle('off', m);
 });
-el('bestStart').textContent = fmt(S.best);
+refreshStart();
 el('load').style.opacity = 0;
 setTimeout(() => hide('load'), 320);
 
@@ -604,6 +843,19 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 
 // dev hook: ?auto=1 starts a run straight away (used for automated screenshots)
 const qs = new URLSearchParams(location.search);
+if (qs.get('coins')) { save.coins = +qs.get('coins') || 0; persist(); refreshStart(); }
+if (qs.get('garage')) setTimeout(() => openGarage(), 400);
+if (qs.get('fly')) setTimeout(() => { window.__tuk.charge(1); el('fly').click(); }, 1200);
+if (qs.get('spend')) setTimeout(() => {
+  save.coins = 500; persist(); openGarage();
+  setTimeout(() => {
+    const b = document.querySelector('#upgrades .ubuy'); if (b) b.click();
+    const lk = document.querySelectorAll('#looks .look'); if (lk[1]) lk[1].click();
+    save.diff = 'hard'; persist();
+  }, 250);
+}, 600);
+if (qs.get('state')) setInterval(() => { document.title = JSON.stringify(save); }, 300);
+if (qs.get('meter')) setInterval(() => { document.title = 'M=' + S.flyMeter.toFixed(2) + ' near=' + S.nearMisses + ' mode=' + S.mode; }, 400);
 if (qs.get('stats')) setInterval(() => {
   const i = renderer.info.render;
   console.log('STATS ' + JSON.stringify({ calls: i.calls, tris: i.triangles, pr: PR, shadows: renderer.shadowMap.enabled, fps: window.__tuk.fps }));
@@ -620,6 +872,13 @@ if (qs.get('auto')) setTimeout(() => {
 window.__tuk = {
   start: () => startGame(),
   state: () => ({ mode: S.mode, dist: S.distance, tips: S.tips, lives: S.lives, lane: S.lane }),
+  save: () => save,
+  coins: (n) => { save.coins = n; persist(); refreshStart(); renderGarage(); },
+  garage: () => openGarage(),
+  diff: (k) => { save.diff = k; persist(); refreshStart(); },
+  fly: () => el('fly').click(),
+  charge: (x) => addCharge(x == null ? 1 : x),
+  meter: () => S.flyMeter,
   fps: 0,
   quality: () => ({ pr: PR, shadows: renderer.shadowMap.enabled }),
 };
