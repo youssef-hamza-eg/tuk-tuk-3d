@@ -838,6 +838,13 @@ resetWorld();
 requestAnimationFrame(tick);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  // when a new build takes over, reload once so the fresh version shows immediately
+  let swapped = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swapped) return;
+    swapped = true;
+    location.reload();
+  });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
