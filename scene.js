@@ -306,10 +306,11 @@ export function makeCar(kind) {
 }
 
 /* tuk-tuk: the hero */
-export function makeTukTuk() {
+export function makeTukTuk(pal) {
+  const p = pal || {};
   const body = new Geo(), glow = new Geo();
-  const RED = C('#cf3b2c'), RED2 = C('#e04b30'), CANOPY = C('#8f2a1f');
-  const DARK = C('#20222a'), TRIM = C('#f2c14e'), GLASS2 = C('#33465f');
+  const RED = C(p.body || '#cf3b2c'), RED2 = C(p.body2 || '#e04b30'), CANOPY = C(p.canopy || '#8f2a1f');
+  const DARK = C('#20222a'), TRIM = C(p.trim || '#f2c14e'), GLASS2 = C('#33465f');
   const w = 1.44, l = 2.62, hz = l / 2;
   // chassis
   body.box(w, 0.46, l, 0, 0.6, 0, RED);
@@ -358,7 +359,22 @@ export function makeTukTuk() {
   bm.castShadow = true;
   const lm = new THREE.Mesh(glow.build(), MAT.glow);
   lm.frustumCulled = false;
-  grp.add(bm, lm);
+
+  // wings + tail fin: hidden until the flight power-up is used
+  const wingGeo = new Geo();
+  for (const sx of [-1, 1]) {
+    wingGeo.box(0.95, 0.07, 0.68, sx * 1.0, 1.3, 0.02, TRIM);      // inner panel
+    wingGeo.box(0.92, 0.06, 0.46, sx * 1.88, 1.37, 0.12, CANOPY);  // outer panel, swept back + dihedral
+    wingGeo.box(0.55, 0.05, 0.18, sx * 1.55, 1.34, -0.32, TRIM);   // trailing flap
+    wingGeo.box(0.1, 0.22, 0.12, sx * 2.3, 1.4, 0.16, TRIM);       // wingtip light
+  }
+  wingGeo.box(0.09, 0.54, 0.46, 0, 1.62, -1.18, TRIM);             // tail fin
+  wingGeo.box(0.07, 0.2, 0.66, 0, 1.56, -1.3, CANOPY);
+  const wm = new THREE.Mesh(wingGeo.build(), MAT.body);
+  wm.visible = false;
+
+  grp.add(bm, lm, wm);
+  grp.userData.wings = wm;
   return { group: grp, w, l, h: 1.5 };
 }
 
