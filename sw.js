@@ -1,4 +1,4 @@
-const CACHE = 'tuktuk3d-v1';
+const CACHE = 'tuktuk3d-v2';
 const ASSETS = [
   './',
   './index.html',
