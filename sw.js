@@ -1,4 +1,4 @@
-const CACHE = 'tuktuk3d-v2';
+const CACHE = 'tuktuk3d-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,20 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+
+  // Pages: network first, so a new build shows up on the next visit. Cache is the offline fallback.
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put('./index.html', copy)).catch(() => {});
+        return res;
+      }).catch(() => caches.match('./index.html').then((hit) => hit || caches.match('./')))
+    );
+    return;
+  }
+
+  // Everything else: cache first, fill the cache on first use.
   e.respondWith(
     caches.match(req).then((hit) => {
       if (hit) return hit;
